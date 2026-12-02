@@ -12,7 +12,7 @@ KEY_UP = ("ArrowUp", "ArrowUp")
 KEY_SPACE = (" ", "Space")
 
 
-def _send_key(d, key, hold=0.07):
+def _send_key(d, key, hold=0.06):
     d.execute_script(
         """
         const c = document.querySelector('canvas');
@@ -77,8 +77,9 @@ def play(d, seconds=75, log=print):
         "if(c){window.scrollBy(0,c.getBoundingClientRect().top-80);c.focus();}"
     )
     time.sleep(3.5)
+    t_start = time.time()
     steps = 0
-    last_log = time.time()
+    last_log = t_start
 
     while time.time() < deadline:
         img = game2048._canvas_image(d)
@@ -86,25 +87,26 @@ def play(d, seconds=75, log=print):
             log(f"[hamster] canvas gone after {steps} steps -> finished")
             return True
 
-        pos = _find_hamster(img)
         steps += 1
+        # در ۲ ثانیه اول فقط به آرامی مرکز/سکو را حفظ کن تا همستر در سقوط اولیه منحرف نشود
+        in_warmup = (time.time() - t_start) < 2.0
+        pos = _find_hamster(img)
         if pos is not None:
             fx, fy = pos
             plat_x = _best_platform_x(img, fx, fy)
             dx = plat_x - fx
-            if abs(dx) > 0.04:
-                hold = min(0.14, max(0.05, abs(dx) * 0.35))
+            if not in_warmup and abs(dx) > 0.04:
+                hold = min(0.11, max(0.04, abs(dx) * 0.28))
                 _send_key(d, KEY_RIGHT if dx > 0 else KEY_LEFT, hold=hold)
-            if abs(dx) <= 0.10 and steps % 5 == 0:
-                _send_key(d, KEY_UP if steps % 10 == 0 else KEY_SPACE, hold=0.05)
-        else:
-            if steps % 4 == 0:
-                _send_key(d, KEY_LEFT if (steps // 4) % 2 == 0 else KEY_RIGHT, hold=0.07)
+            if not in_warmup and abs(dx) <= 0.09 and steps % 6 == 0:
+                _send_key(d, KEY_UP if steps % 12 == 0 else KEY_SPACE, hold=0.05)
+        elif not in_warmup and steps % 5 == 0:
+            _send_key(d, KEY_LEFT if (steps // 5) % 2 == 0 else KEY_RIGHT, hold=0.06)
 
         if time.time() - last_log > 4.0:
             last_log = time.time()
             log(f"[hamster] running... steps={steps} pos={None if pos is None else (round(pos[0],2), round(pos[1],2))}")
-        time.sleep(0.18)
+        time.sleep(0.20)
 
     log(f"[hamster] time up after {steps} steps")
     return game2048._canvas_image(d) is None
