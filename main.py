@@ -207,15 +207,30 @@ def collect_bonus(d, wait=8):
 def claim_reward(d):
     JS_CLICK = """
       for (const b of document.querySelectorAll('button, a, div[role=button]')) {
-        if ((b.innerText || '').trim().toUpperCase() === 'CLAIM REWARD') { b.click(); return true; }
+        const t = (b.innerText || '').trim().toUpperCase();
+        if (t === 'CLAIM REWARD') { b.click(); return 'CLAIM'; }
       }
-      return false;"""
-    end = time.time() + 30
+      return null;"""
+    JS_TO_GAMES = """
+      for (const b of document.querySelectorAll('button, a, div[role=button]')) {
+        const t = (b.innerText || '').trim().toUpperCase();
+        if (t === 'TO GAMES' || t === 'CHOOSE GAME') { b.click(); return 'TO_GAMES'; }
+      }
+      return null;"""
+    end = time.time() + 15
     clicked = False
     while time.time() < end:
-        if d.execute_script(JS_CLICK):
-            clicked = True; break
-        time.sleep(1)
+        res = d.execute_script(JS_CLICK)
+        if res == 'CLAIM':
+            clicked = True
+            break
+        if d.execute_script(JS_TO_GAMES) == 'TO_GAMES':
+            snap(d, "result_before_claim")
+            txt = page_text(d)
+            score = [ln for ln in txt.splitlines() if "point" in ln.lower() or "score" in ln.lower()][:3]
+            log(f"claim clicked=False (to_games clicked) score_lines={score}")
+            return False
+        time.sleep(0.8)
     snap(d, "result_before_claim")
     txt = page_text(d)
     score = [ln for ln in txt.splitlines() if "point" in ln.lower() or "score" in ln.lower()][:3]
