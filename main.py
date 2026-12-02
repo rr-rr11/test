@@ -182,12 +182,14 @@ def log_pc_status(d, tag):
 
 
 def collect_bonus(d, wait=8):
-    JS = r"""
+    JS = """
       const body = document.body.innerText || '';
       if (!body.toUpperCase().includes('CONGRATULATIONS')) return null;
-      const idx = body.toLowerCase().indexOf('free power');
-      const txt = idx >= 0 ? body.slice(idx).split('
-')[0].trim() : '';
+      const lines = body.split(/\r?\n/);
+      let txt = '';
+      for (const ln of lines) {
+        if (ln.toLowerCase().includes('free power')) { txt = ln.trim(); break; }
+      }
       for (const b of document.querySelectorAll('button, a, div[role=button]')) {
         if ((b.innerText || '').trim().toUpperCase() === 'COLLECT') { b.click(); return txt || 'collected'; }
       }
