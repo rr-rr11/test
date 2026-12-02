@@ -185,7 +185,8 @@ def collect_bonus(d, wait=8):
     JS = r"""
       const body = document.body.innerText || '';
       if (!body.toUpperCase().includes('CONGRATULATIONS')) return null;
-      const m = body.match(/Free power[^\n]*/i);
+      const m = body.match(/Free power[^
+]*/i);
       const txt = m ? m[0] : '';
       for (const b of document.querySelectorAll('button, a, div[role=button]')) {
         if ((b.innerText || '').trim().toUpperCase() === 'COLLECT') { b.click(); return txt || 'collected'; }
@@ -205,32 +206,48 @@ def collect_bonus(d, wait=8):
 
 
 def claim_reward(d):
-    JS_CLICK = """
+    JS_HAS_CLAIM = """
+      for (const b of document.querySelectorAll('button, a, div[role=button]')) {
+        const t = (b.innerText || '').trim().toUpperCase();
+        if (t === 'CLAIM REWARD') return true;
+      }
+      return false;"""
+    JS_CLICK_CLAIM = """
       for (const b of document.querySelectorAll('button, a, div[role=button]')) {
         const t = (b.innerText || '').trim().toUpperCase();
         if (t === 'CLAIM REWARD') { b.click(); return 'CLAIM'; }
       }
       return null;"""
-    JS_TO_GAMES = """
+    JS_CLICK_MODAL_TO_GAMES = """
+      const body = (document.body.innerText || '').toUpperCase();
+      const inGameOver = body.includes('GAME OVER') || body.includes('0 POINTS') || body.includes('SCORE:');
+      if (!inGameOver) return null;
       for (const b of document.querySelectorAll('button, a, div[role=button]')) {
         const t = (b.innerText || '').trim().toUpperCase();
         if (t === 'TO GAMES' || t === 'CHOOSE GAME') { b.click(); return 'TO_GAMES'; }
       }
       return null;"""
-    end = time.time() + 15
-    clicked = False
-    while time.time() < end:
-        res = d.execute_script(JS_CLICK)
-        if res == 'CLAIM':
-            clicked = True
+
+    wait_end = time.time() + 12
+    while time.time() < wait_end:
+        if d.execute_script(JS_HAS_CLAIM):
             break
-        if d.execute_script(JS_TO_GAMES) == 'TO_GAMES':
+        if d.execute_script(JS_CLICK_MODAL_TO_GAMES) == 'TO_GAMES':
             snap(d, "result_before_claim")
             txt = page_text(d)
             score = [ln for ln in txt.splitlines() if "point" in ln.lower() or "score" in ln.lower()][:3]
-            log(f"claim clicked=False (to_games clicked) score_lines={score}")
+            log(f"claim clicked=False (game over -> to_games clicked) score_lines={score}")
             return False
-        time.sleep(0.8)
+        time.sleep(0.6)
+
+    end = time.time() + 8
+    clicked = False
+    while time.time() < end:
+        if d.execute_script(JS_CLICK_CLAIM) == 'CLAIM':
+            clicked = True
+            break
+        time.sleep(0.5)
+
     snap(d, "result_before_claim")
     txt = page_text(d)
     score = [ln for ln in txt.splitlines() if "point" in ln.lower() or "score" in ln.lower()][:3]
