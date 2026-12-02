@@ -2,12 +2,11 @@
 ربات بازی «Token Blaster»: حرکت افقی کنترل‌شده و شلیک پیوسته به سمت اهداف داخل canvas.
 """
 import time
-from selenium.webdriver.common.by import By
 
 import game2048
 
 
-def _send_key(d, key_name, code_name, hold_ms=65):
+def _send_key(d, key_name, code_name, hold_ms=55):
     d.execute_script(
         """
         const c = document.querySelector('canvas');
@@ -27,9 +26,9 @@ def _send_key(d, key_name, code_name, hold_ms=65):
     )
 
 
-def _fire_canvas(d, fx=0.5, fy=0.45):
-    """شلیک از طریق کلید Space و در صورت نیاز کلیک مستقیم روی canvas با مختصات نسبی."""
-    _send_key(d, " ", "Space", 45)
+def _fire_canvas(d, fx=0.5, fy=0.35):
+    """شلیک با Space و کلیک روی canvas (بدون کلیک‌های اضافی در لحظات حساس)."""
+    _send_key(d, " ", "Space", 40)
     try:
         d.execute_script(
             """
@@ -39,7 +38,7 @@ def _fire_canvas(d, fx=0.5, fy=0.45):
             const r = c.getBoundingClientRect();
             const x = r.left + r.width * arguments[0];
             const y = r.top + r.height * arguments[1];
-            for (const ev of ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'click']) {
+            for (const ev of ['mousedown', 'mouseup', 'click']) {
               c.dispatchEvent(new MouseEvent(ev, {
                 bubbles: true, cancelable: true, view: window,
                 clientX: x, clientY: y, button: 0
@@ -72,21 +71,22 @@ def play(d, seconds=75, log=print):
             return True
 
         ticks += 1
-        cycle = (ticks // 4) % 4
-        if cycle in (0, 1):
-            _send_key(d, "ArrowLeft", "ArrowLeft", 60)
-        else:
-            _send_key(d, "ArrowRight", "ArrowRight", 60)
+        # حرکت رفت‌وبرگشتی روان در محدوده امن تا سفینه در گوشه‌ها یا زیر بلوک‌ها قفل نشود
+        cycle = (ticks // 5) % 4
+        if cycle == 0:
+            _send_key(d, "ArrowLeft", "ArrowLeft", 55)
+        elif cycle == 2:
+            _send_key(d, "ArrowRight", "ArrowRight", 55)
 
         _send_key(d, " ", "Space", 40)
-        if ticks % 3 == 0:
-            fx = 0.25 + 0.50 * ((ticks % 15) / 14.0)
-            _fire_canvas(d, fx=fx, fy=0.38)
+        if ticks % 4 == 0:
+            fx = 0.28 + 0.44 * ((ticks % 16) / 15.0)
+            _fire_canvas(d, fx=fx, fy=0.32)
 
         if time.time() - last_log > 4.0:
             last_log = time.time()
             log(f"[blaster] t={time.time() - t0:.0f}s ticks={ticks}")
-        time.sleep(0.16)
+        time.sleep(0.18)
 
     log(f"[blaster] time up after {ticks} ticks")
     return game2048._canvas_image(d) is None
