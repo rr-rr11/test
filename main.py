@@ -85,7 +85,7 @@ def snap(d, name):
 
 
 def dismiss_overlays(d):
-    d.execute_script("""
+    d.execute_script(r"""
       const want = ['ALLOW SELECTION', "DON'T ALLOW", '×'];
       document.querySelectorAll('button, a, div[role=button]').forEach(b => {
         const t = (b.innerText || '').trim().toUpperCase();
@@ -180,10 +180,10 @@ def log_pc_status(d, tag):
 
 
 def collect_bonus(d, wait=8):
-    JS = """
+    JS = r"""
       const raw = document.body.innerText || '';
       if (raw.toUpperCase().indexOf('CONGRATULATIONS') === -1) return null;
-      const parts = raw.split('\n');
+      const parts = raw.split(/\r?\n/);
       let txt = '';
       for (let i = 0; i < parts.length; i++) {
         if (parts[i].toLowerCase().indexOf('free power') !== -1) {
@@ -219,7 +219,7 @@ def collect_bonus(d, wait=8):
 
 
 def claim_reward(d):
-    JS_CLICK = """
+    JS_CLICK = r"""
       const btns = document.querySelectorAll('button, a, div[role=button]');
       for (let i = 0; i < btns.length; i++) {
         if ((btns[i].innerText || '').trim().toUpperCase() === 'CLAIM REWARD') {
