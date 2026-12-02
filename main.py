@@ -3,7 +3,7 @@ RollerCoin bot - آموزشی.
 
 متغیرهای محیطی:
   RC_SESSION   : توکن‌های ورود (JSON) — برای حساب‌هایی که با گوگل وارد می‌شوند
-  GAMES        : اسم بازی‌ها با کاما (فعلاً فقط: 2048 Coins)
+  GAMES        : اسم بازی‌ها با کاما
   ROUNDS       : تعداد دفعات بازی کردن هر بازی در یک اجرا (پیش‌فرض ۱)
   HEADLESS     : "1" (پیش‌فرض) یا "0"
 """
@@ -22,41 +22,46 @@ from webdriver_manager.chrome import ChromeDriverManager
 
 import coinflip
 import coinmatch
+import crypto_hamster
 import cryptonoid
 import game2048
 import games_simple
+import token_blaster
 from session_utils import finish_session, load_session
 
 SESSION = os.environ.get("RC_SESSION", "")
-GAMES = [g.strip() for g in os.environ.get("GAMES", "2048 Coins").split(",") if g.strip()]
+GAMES = [
+    g.strip()
+    for g in os.environ.get(
+        "GAMES", "2048 Coins,Coin-Flip,Coin-match,Cryptonoid,Crypto Hamster,Token Blaster"
+    ).split(",")
+    if g.strip()
+]
 ROUNDS = int(os.environ.get("ROUNDS", "1") or "1")
 HEADLESS = os.environ.get("HEADLESS", "1") == "1"
-RUN_BUDGET = int(os.environ.get("RUN_BUDGET_MIN", "50")) * 60   # بیش از این در یک اجرا شروع بازی جدید نکن
-COOLDOWN_WIN = 620     # بعد از برد، کارت همان بازی حدود ۱۰ دقیقه غیرفعال می‌ماند (از لاگ‌ها)
-COOLDOWN_LOSS = 310    # بعد از باخت حدود ۵ دقیقه
-JITTER = os.environ.get("JITTER", "0") == "1"   # در اجرای زمان‌بندی‌شده: تأخیر تصادفی تا ۴ دقیقه
+RUN_BUDGET = int(os.environ.get("RUN_BUDGET_MIN", "50")) * 60
+COOLDOWN_WIN = 620
+COOLDOWN_LOSS = 310
+JITTER = os.environ.get("JITTER", "0") == "1"
 
 DEBUG = Path("debug"); DEBUG.mkdir(exist_ok=True)
 T0 = time.time()
-cool = {}              # اسم بازی -> زمانی که کارتش احتمالاً دوباره فعال می‌شود
+cool = {}
 START_XP = "//button[contains(translate(normalize-space(.),'start','START'),'START')]"
 
-# بازی -> تابع بازی‌کننده (driver, seconds, log)
 BOTS = {
     "2048 Coins": game2048.play,
     "Coin-Flip": coinflip.play,
     "Coin-match": coinmatch.play,
     "Cryptonoid": cryptonoid.play,
-    # --- بازی‌های آزمایشی: بی‌حرکت + عکس میان‌بازی؛ فقط برای شناسایی (در برنامه‌ی خودکار نیستند) ---
-    "Token Blaster": games_simple.make_idle("Token Blaster"),
+    "Crypto Hamster": crypto_hamster.play,
+    "Token Blaster": token_blaster.play,
     "Coin Fisher": games_simple.make_idle("Coin Fisher"),
-    "Crypto Hamster": games_simple.make_idle("Crypto Hamster"),
     "Hamster Climber": games_simple.make_idle("Hamster Climber"),
     "Flappy Rocket": games_simple.make_idle("Flappy Rocket"),
     "Lambo Rider": games_simple.make_idle("Lambo Rider"),
 }
 
-# محل دکمه‌ی START داخل خود بازی (نسبت به canvas)؛ بیشتر بازی‌ها وسط‌اند ولی بعضی پایین
 START_POS = {"Coinclick": (0.5, 0.80), "Hamster Climber": (0.5, 0.88)}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(message)s", datefmt="%H:%M:%S")
@@ -83,7 +88,7 @@ def snap(d, name):
 
 def dismiss_overlays(d):
     d.execute_script("""
-      const want = ['ALLOW SELECTION', "DON'T ALLOW", '×'];
+      const want = ['ALLOW SELECTION', "DON'T ALLOW", '×', 'CLOSE'];
       document.querySelectorAll('button, a, div[role=button]').forEach(b => {
         const t = (b.innerText || '').trim().toUpperCase();
         if (want.includes(t)) { try { b.click(); } catch (e) {} }
@@ -103,7 +108,6 @@ def open_games(d):
     end = time.time() + 40
     while time.time() < end and not d.find_elements(By.XPATH, START_XP):
         time.sleep(2)
-    # کارت‌ها تنبل بارگذاری می‌شوند؛ صبر کن تا تعدادشان پایدار شود (یا حداقل ۱۲ تا)
     end, prev, stable = time.time() + 25, -1, 0
     while time.time() < end:
         n = len(d.find_elements(By.XPATH, START_XP))
@@ -116,12 +120,12 @@ def open_games(d):
 
 
 def card_name(text):
-    lines = [x.strip() for x in text.split("\n") if x.strip()]
+    lines = [x.strip() for x in text.split("
+") if x.strip()]
     return next((x for x in lines if x.upper() not in ("NEW", "HOT", "COMMUNITY")), "")
 
 
 def click_card(d, name):
-    """کارت بازی را پیدا و کلیک می‌کند؛ اگر هنوز بارگذاری نشده، صفحه را اسکرول می‌کند و دوباره می‌گردد."""
     for attempt in range(8):
         for b in d.find_elements(By.XPATH, START_XP):
             t = d.execute_script(
@@ -142,7 +146,6 @@ JS_GEOM = ("const e=document.querySelector('canvas');if(!e)return null;const c=e
 
 
 def click_rel_cdp(d, fx, fy):
-    """کلیک با CDP؛ برای canvasهای بلند (مثل Hamster Climber) که نقطه‌ی هدف بیرون از صفحه‌ی دید می‌افتد."""
     d.execute_script("const c=document.querySelector('canvas');const r=c.getBoundingClientRect();"
                      "window.scrollBy(0, r.top + arguments[0]*r.height - window.innerHeight/2);", fy)
     time.sleep(0.5)
@@ -171,20 +174,19 @@ def page_text(d):
 
 
 def log_pc_status(d, tag):
-    """وضعیت سطح PC را از بالای صفحه‌ی بازی‌ها در لاگ می‌نویسد (برای پیگیری بالا رفتن سطح)."""
     try:
         keys = ("pc ", "power holding", "level reset", "next pc level")
-        lines = [ln.strip() for ln in page_text(d).split("\n") if any(k in ln.lower() for k in keys)]
+        lines = [ln.strip() for ln in page_text(d).split("
+") if any(k in ln.lower() for k in keys)]
         log(f"[pc:{tag}] " + " | ".join(lines[:5]))
     except Exception as e:
         log(f"[pc:{tag}] unavailable: {e}")
 
 
 def collect_bonus(d, wait=8):
-    """پاپ‌آپ «CONGRATULATIONS / Free power ... COLLECT» را (فقط اگر ظاهر شد) می‌بندد و دکمه‌ی COLLECT را می‌زند."""
     JS = """
       if (!(document.body.innerText || '').toUpperCase().includes('CONGRATULATIONS')) return null;
-      const txt = ((document.body.innerText.match(/Free power[^\\n]*/i) || [''])[0]);
+      const txt = ((document.body.innerText.match(/Free power[^\n]*/i) || [''])[0]);
       for (const b of document.querySelectorAll('button, a, div[role=button]')) {
         if ((b.innerText || '').trim().toUpperCase() === 'COLLECT') { b.click(); return txt || 'collected'; }
       }
@@ -203,7 +205,6 @@ def collect_bonus(d, wait=8):
 
 
 def claim_reward(d):
-    """دکمه‌ی CLAIM REWARD را می‌زند و نتیجه را چاپ می‌کند."""
     JS_CLICK = """
       for (const b of document.querySelectorAll('button, a, div[role=button]')) {
         if ((b.innerText || '').trim().toUpperCase() === 'CLAIM REWARD') { b.click(); return true; }
@@ -217,7 +218,8 @@ def claim_reward(d):
         time.sleep(1)
     snap(d, "result_before_claim")
     txt = page_text(d)
-    score = [ln for ln in txt.split("\n") if "point" in ln.lower() or "score" in ln.lower()][:3]
+    score = [ln for ln in txt.split("
+") if "point" in ln.lower() or "score" in ln.lower()][:3]
     log(f"claim clicked={clicked} score_lines={score}")
     if not clicked:
         return False
@@ -228,7 +230,8 @@ def claim_reward(d):
             break
         time.sleep(2)
     snap(d, "result_claimed")
-    out = [ln for ln in page_text(d).split("\n") if "power" in ln.lower() or "hashrate" in ln.lower()][:4]
+    out = [ln for ln in page_text(d).split("
+") if "power" in ln.lower() or "hashrate" in ln.lower()][:4]
     log(f"after claim: {out}")
     collect_bonus(d, 8)
     return True
@@ -239,7 +242,6 @@ def time_left():
 
 
 def wait_cooldown(name):
-    """اگر هنوز زود است، تا فعال شدن دوباره‌ی کارت این بازی صبر می‌کند. False اگر وقت اجرا کافی نیست."""
     wait = cool.get(name, 0) - time.time()
     if wait <= 0:
         return True
@@ -252,7 +254,6 @@ def wait_cooldown(name):
 
 
 def start_game(d, name, tag):
-    """کارت را باز می‌کند و صبر می‌کند تا canvas بازی بیاید. اگر کارت هنوز غیرفعال بود، چند بار تلاش می‌کند."""
     for attempt in range(1, 7):
         if time_left() < 150:
             return False
@@ -285,10 +286,11 @@ def play_one(d, name, n):
     time.sleep(6)
     dismiss_overlays(d)
     snap(d, f"{tag}_menu")
-    click_rel(d, *START_POS.get(name, (0.5, 0.42)))   # دکمه‌ی START داخل خود بازی
+    click_rel(d, *START_POS.get(name, (0.5, 0.42)))
     time.sleep(3)
     snap(d, f"{tag}_started")
-    finished = BOTS[name](d, 72, log)
+    duration = 95 if name == "Cryptonoid" else 72
+    finished = BOTS[name](d, duration, log)
     snap(d, f"{tag}_end")
     log(f"{name}: finished={finished}")
     won = claim_reward(d)
@@ -316,7 +318,7 @@ def main():
                 games.append(name)
             else:
                 log(f"برای «{name}» هنوز ربات نوشته نشده؛ رد شد.")
-        for n in range(1, ROUNDS + 1):                 # دور به دور؛ هر دور همه‌ی بازی‌ها به ترتیب
+        for n in range(1, ROUNDS + 1):
             for name in games:
                 if time_left() < 240:
                     log(f"run budget almost used up ({(time.time() - T0) / 60:.0f} min); stopping"); break
