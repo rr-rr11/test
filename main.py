@@ -185,9 +185,9 @@ def collect_bonus(d, wait=8):
     JS = r"""
       const body = document.body.innerText || '';
       if (!body.toUpperCase().includes('CONGRATULATIONS')) return null;
-      const m = body.match(/Free power[^
-]*/i);
-      const txt = m ? m[0] : '';
+      const idx = body.toLowerCase().indexOf('free power');
+      const txt = idx >= 0 ? body.slice(idx).split('
+')[0].trim() : '';
       for (const b of document.querySelectorAll('button, a, div[role=button]')) {
         if ((b.innerText || '').trim().toUpperCase() === 'COLLECT') { b.click(); return txt || 'collected'; }
       }
