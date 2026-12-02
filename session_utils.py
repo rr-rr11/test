@@ -43,6 +43,21 @@ def describe_tokens(driver, tag: str) -> None:
     print(f"[tokens:{tag}] token: {d(t)} | refresh: {d(r)}")
 
 
+def save_progress(driver, tag: str = "sync") -> None:
+    """توکن‌های تازه را فوراً در STATE_FILE ذخیره می‌کند تا در صورت قطع یا طولانی شدن اجرا از دست نروند."""
+    try:
+        t, r = driver.execute_script(
+            "return [localStorage.getItem('token'), localStorage.getItem('refreshToken')]")
+        if t and r and "sign-in" not in driver.current_url:
+            STATE_FILE.parent.mkdir(exist_ok=True)
+            STATE_FILE.write_text(json.dumps(
+                {"secret_fp": _SECRET_FP, "local": {"token": t, "refreshToken": r}}))
+            describe_tokens(driver, tag)
+            print(f"[session] state saved ({tag})")
+    except Exception as e:
+        print(f"[session] save_progress ({tag}) failed:", e)
+
+
 def finish_session(driver) -> None:
     """آخر هر اجرا: توکن‌های تازه را برای اجرای بعدی ذخیره می‌کند (با actions/cache)."""
     try:
@@ -68,12 +83,11 @@ def _parse(blob: str) -> dict:
         if isinstance(raw, list):
             raw = {"cookies": raw, "local": {}}
         elif "cookies" not in raw and "local" not in raw:
-            # فقط توکن‌ها (خروجی localStorage) داده شده؛ به‌عنوان localStorage بخوان
             raw = {"cookies": [], "local": raw}
     else:
         raw = json.loads(base64.b64decode(blob).decode())
     for c in raw.get("cookies", []):
-        if "expirationDate" in c and "expiry" not in c:   # فرمت Cookie-Editor
+        if "expirationDate" in c and "expiry" not in c:
             c["expiry"] = c["expirationDate"]
     return raw
 
@@ -82,7 +96,6 @@ def load_session(driver, blob: str) -> None:
     global _SECRET_FP
     _SECRET_FP = hashlib.sha256(blob.encode()).hexdigest()[:12]
     data = _parse(blob)
-    # اگر اجرای قبلی توکن تازه ذخیره کرده (و Secret از آن موقع عوض نشده)، آن را ترجیح بده
     if STATE_FILE.exists():
         try:
             st = json.loads(STATE_FILE.read_text())
@@ -93,7 +106,6 @@ def load_session(driver, blob: str) -> None:
                 print("[session] RC_SESSION changed; ignoring old state")
         except Exception as e:
             print("[session] bad state file:", e)
-    # localStorage را می‌شود جدا در Secret به نام RC_LOCAL (JSON) هم داد
     extra = os.environ.get("RC_LOCAL", "").strip()
     if extra:
         data.setdefault("local", {}).update(json.loads(extra))
@@ -101,7 +113,7 @@ def load_session(driver, blob: str) -> None:
     loc = data.get("local", {})
     exp = _jwt_exp(loc.get("token") or "")
     if exp and exp - time.time() < 240:
-        loc.pop("token", None)   # با refreshToken خود سایت توکن تازه می‌گیرد
+        loc.pop("token", None)
         print("[session] token near expiry -> dropped so the app refreshes it")
 
     driver.get(BASE_URL)
@@ -127,7 +139,6 @@ def load_session(driver, blob: str) -> None:
             continue
         driver.execute_script("localStorage.setItem(arguments[0], arguments[1]);", k, str(v))
 
-    # فقط اسم‌ها لاگ می‌شوند، نه مقدارها
     print(f"[session] cookies added={len(added)} failed={len(failed)} {failed}")
     print(f"[session] cookie names: {added}")
     print(f"[session] localStorage keys: {list(data.get('local', {}).keys())}")
@@ -136,3 +147,4 @@ def load_session(driver, blob: str) -> None:
     time.sleep(5)
     print(f"[session] url after refresh: {driver.current_url}")
     describe_tokens(driver, "after_refresh")
+    save_progress(driver, "loaded_refreshed")
