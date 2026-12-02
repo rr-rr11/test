@@ -88,7 +88,7 @@ def snap(d, name):
 
 def dismiss_overlays(d):
     d.execute_script("""
-      const want = ['ALLOW SELECTION', "DON'T ALLOW", '×', 'CLOSE'];
+      const want = ['ALLOW SELECTION', "DON'T ALLOW", 'ALLOW ALL', '×', 'CLOSE'];
       document.querySelectorAll('button, a, div[role=button]').forEach(b => {
         const t = (b.innerText || '').trim().toUpperCase();
         if (want.includes(t)) { try { b.click(); } catch (e) {} }
@@ -182,9 +182,11 @@ def log_pc_status(d, tag):
 
 
 def collect_bonus(d, wait=8):
-    JS = """
-      if (!(document.body.innerText || '').toUpperCase().includes('CONGRATULATIONS')) return null;
-      const txt = ((document.body.innerText.match(/Free power[^\n]*/i) || [''])[0]);
+    JS = r"""
+      const body = document.body.innerText || '';
+      if (!body.toUpperCase().includes('CONGRATULATIONS')) return null;
+      const m = body.match(/Free power[^\n]*/i);
+      const txt = m ? m[0] : '';
       for (const b of document.querySelectorAll('button, a, div[role=button]')) {
         if ((b.innerText || '').trim().toUpperCase() === 'COLLECT') { b.click(); return txt || 'collected'; }
       }
