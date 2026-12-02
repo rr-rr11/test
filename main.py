@@ -27,7 +27,7 @@ import cryptonoid
 import game2048
 import games_simple
 import token_blaster
-from session_utils import finish_session, load_session
+from session_utils import finish_session, load_session, save_progress
 
 SESSION = os.environ.get("RC_SESSION", "")
 GAMES = [
@@ -232,6 +232,7 @@ def claim_reward(d):
     out = [ln for ln in page_text(d).splitlines() if "power" in ln.lower() or "hashrate" in ln.lower()][:4]
     log(f"after claim: {out}")
     collect_bonus(d, 8)
+    save_progress(d, "after_claim")
     return True
 
 
@@ -292,6 +293,7 @@ def play_one(d, name, n):
     snap(d, f"{tag}_end")
     log(f"{name}: finished={finished}")
     won = claim_reward(d)
+    save_progress(d, f"after_{tag}")
     cool[name] = time.time() + (COOLDOWN_WIN if won else COOLDOWN_LOSS)
     return won
 
