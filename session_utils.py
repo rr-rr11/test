@@ -43,64 +43,14 @@ def describe_tokens(driver, tag: str) -> None:
     print(f"[tokens:{tag}] token: {d(t)} | refresh: {d(r)}")
 
 
-def _wait_for_refresh(driver, old_t: str | None, max_wait: float = 15.0) -> bool:
-    """منتظر می‌ماند تا اپلیکیشن توکن جدیدی در localStorage قرار دهد یا به صفحه لاگین منتقل شود."""
-    deadline = time.time() + max_wait
-    while time.time() < deadline:
-        url = driver.current_url or ""
-        if "sign-in" in url:
-            return False
-        cur_t = driver.execute_script("return localStorage.getItem('token')")
-        if cur_t and cur_t != old_t:
-            return True
-        time.sleep(0.5)
-    return bool(driver.execute_script("return localStorage.getItem('token')"))
-
-
-def _force_refresh_if_needed(driver, min_ttl: float = 180.0) -> None:
-    """اگر توکن منقضی شده یا TTL آن کمتر از min_ttl است، تلاش می‌کند آن را رفرش کند."""
-    t, r = driver.execute_script(
-        "return [localStorage.getItem('token'), localStorage.getItem('refreshToken')]")
-    now = time.time()
-    exp = _jwt_exp(t or "")
-    needs_refresh = (not t) or (exp is not None and (exp - now) < min_ttl)
-    if not needs_refresh:
-        return
-    if not r:
-        print("[session] refreshToken missing; cannot proactively refresh")
-        return
-    print(f"[session] token TTL low/expired (ttl={int(exp - now) if exp else 'n/a'}s); refreshing...")
-    driver.execute_script("localStorage.removeItem('token');")
-    driver.refresh()
-    ok = _wait_for_refresh(driver, t, max_wait=15.0)
-    print(f"[session] proactive refresh result={ok}, url={driver.current_url}")
-    describe_tokens(driver, "proactive_refresh")
-
-
-def save_progress(driver, tag: str = "sync") -> None:
-    """توکن‌های تازه را فوراً در STATE_FILE ذخیره می‌کند تا در صورت قطع یا طولانی شدن اجرا از دست نروند."""
-    try:
-        t, r = driver.execute_script(
-            "return [localStorage.getItem('token'), localStorage.getItem('refreshToken')]")
-        if t and r and "sign-in" not in driver.current_url:
-            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            STATE_FILE.write_text(json.dumps(
-                {"secret_fp": _SECRET_FP, "local": {"token": t, "refreshToken": r}}))
-            describe_tokens(driver, tag)
-            print(f"[session] state saved ({tag})")
-    except Exception as e:
-        print(f"[session] save_progress ({tag}) failed:", e)
-
-
 def finish_session(driver) -> None:
     """آخر هر اجرا: توکن‌های تازه را برای اجرای بعدی ذخیره می‌کند (با actions/cache)."""
     try:
-        _force_refresh_if_needed(driver, min_ttl=120.0)
         describe_tokens(driver, "end")
         t, r = driver.execute_script(
             "return [localStorage.getItem('token'), localStorage.getItem('refreshToken')]")
         if t and r and "sign-in" not in driver.current_url:
-            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            STATE_FILE.parent.mkdir(exist_ok=True)
             STATE_FILE.write_text(json.dumps(
                 {"secret_fp": _SECRET_FP, "local": {"token": t, "refreshToken": r}}))
             print("[session] state saved for next run")
@@ -118,11 +68,12 @@ def _parse(blob: str) -> dict:
         if isinstance(raw, list):
             raw = {"cookies": raw, "local": {}}
         elif "cookies" not in raw and "local" not in raw:
+            # فقط توکن‌ها (خروجی localStorage) داده شده؛ به‌عنوان localStorage بخوان
             raw = {"cookies": [], "local": raw}
     else:
         raw = json.loads(base64.b64decode(blob).decode())
     for c in raw.get("cookies", []):
-        if "expirationDate" in c and "expiry" not in c:
+        if "expirationDate" in c and "expiry" not in c:   # فرمت Cookie-Editor
             c["expiry"] = c["expirationDate"]
     return raw
 
@@ -131,6 +82,7 @@ def load_session(driver, blob: str) -> None:
     global _SECRET_FP
     _SECRET_FP = hashlib.sha256(blob.encode()).hexdigest()[:12]
     data = _parse(blob)
+    # اگر اجرای قبلی توکن تازه ذخیره کرده (و Secret از آن موقع عوض نشده)، آن را ترجیح بده
     if STATE_FILE.exists():
         try:
             st = json.loads(STATE_FILE.read_text())
@@ -141,17 +93,15 @@ def load_session(driver, blob: str) -> None:
                 print("[session] RC_SESSION changed; ignoring old state")
         except Exception as e:
             print("[session] bad state file:", e)
+    # localStorage را می‌شود جدا در Secret به نام RC_LOCAL (JSON) هم داد
     extra = os.environ.get("RC_LOCAL", "").strip()
     if extra:
         data.setdefault("local", {}).update(json.loads(extra))
 
     loc = data.get("local", {})
-    raw_token = loc.get("token")
-    exp = _jwt_exp(raw_token or "")
-    dropped_token = False
-    if loc.get("refreshToken") and exp is not None and (exp - time.time()) < 240:
-        loc.pop("token", None)
-        dropped_token = True
+    exp = _jwt_exp(loc.get("token") or "")
+    if exp and exp - time.time() < 240:
+        loc.pop("token", None)   # با refreshToken خود سایت توکن تازه می‌گیرد
         print("[session] token near expiry -> dropped so the app refreshes it")
 
     driver.get(BASE_URL)
@@ -172,20 +122,17 @@ def load_session(driver, blob: str) -> None:
                 added.append(c["name"])
             except Exception as e:
                 failed.append(c.get("name"))
-    for k, v in loc.items():
+    for k, v in data.get("local", {}).items():
         if v is None:
             continue
         driver.execute_script("localStorage.setItem(arguments[0], arguments[1]);", k, str(v))
 
+    # فقط اسم‌ها لاگ می‌شوند، نه مقدارها
     print(f"[session] cookies added={len(added)} failed={len(failed)} {failed}")
     print(f"[session] cookie names: {added}")
-    print(f"[session] localStorage keys: {list(loc.keys())}")
+    print(f"[session] localStorage keys: {list(data.get('local', {}).keys())}")
     describe_tokens(driver, "loaded")
     driver.refresh()
-    if dropped_token:
-        _wait_for_refresh(driver, None, max_wait=15.0)
-    else:
-        time.sleep(5)
+    time.sleep(5)
     print(f"[session] url after refresh: {driver.current_url}")
     describe_tokens(driver, "after_refresh")
-    save_progress(driver, "loaded_refreshed")
