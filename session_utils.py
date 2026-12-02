@@ -43,7 +43,7 @@ def describe_tokens(driver, tag: str) -> None:
     print(f"[tokens:{tag}] token: {d(t)} | refresh: {d(r)}")
 
 
-def _wait_for_refresh(driver, old_t: str | None, max_wait: float = 12.0) -> bool:
+def _wait_for_refresh(driver, old_t: str | None, max_wait: float = 15.0) -> bool:
     """منتظر می‌ماند تا اپلیکیشن توکن جدیدی در localStorage قرار دهد یا به صفحه لاگین منتقل شود."""
     deadline = time.time() + max_wait
     while time.time() < deadline:
@@ -55,6 +55,26 @@ def _wait_for_refresh(driver, old_t: str | None, max_wait: float = 12.0) -> bool
             return True
         time.sleep(0.5)
     return bool(driver.execute_script("return localStorage.getItem('token')"))
+
+
+def _force_refresh_if_needed(driver, min_ttl: float = 180.0) -> None:
+    """اگر توکن منقضی شده یا TTL آن کمتر از min_ttl است، تلاش می‌کند آن را رفرش کند."""
+    t, r = driver.execute_script(
+        "return [localStorage.getItem('token'), localStorage.getItem('refreshToken')]")
+    now = time.time()
+    exp = _jwt_exp(t or "")
+    needs_refresh = (not t) or (exp is not None and (exp - now) < min_ttl)
+    if not needs_refresh:
+        return
+    if not r:
+        print("[session] refreshToken missing; cannot proactively refresh")
+        return
+    print(f"[session] token TTL low/expired (ttl={int(exp - now) if exp else 'n/a'}s); refreshing...")
+    driver.execute_script("localStorage.removeItem('token');")
+    driver.refresh()
+    ok = _wait_for_refresh(driver, t, max_wait=15.0)
+    print(f"[session] proactive refresh result={ok}, url={driver.current_url}")
+    describe_tokens(driver, "proactive_refresh")
 
 
 def save_progress(driver, tag: str = "sync") -> None:
@@ -75,6 +95,7 @@ def save_progress(driver, tag: str = "sync") -> None:
 def finish_session(driver) -> None:
     """آخر هر اجرا: توکن‌های تازه را برای اجرای بعدی ذخیره می‌کند (با actions/cache)."""
     try:
+        _force_refresh_if_needed(driver, min_ttl=120.0)
         describe_tokens(driver, "end")
         t, r = driver.execute_script(
             "return [localStorage.getItem('token'), localStorage.getItem('refreshToken')]")
@@ -162,7 +183,7 @@ def load_session(driver, blob: str) -> None:
     describe_tokens(driver, "loaded")
     driver.refresh()
     if dropped_token:
-        _wait_for_refresh(driver, None, max_wait=12.0)
+        _wait_for_refresh(driver, None, max_wait=15.0)
     else:
         time.sleep(5)
     print(f"[session] url after refresh: {driver.current_url}")
