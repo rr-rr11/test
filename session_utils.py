@@ -43,13 +43,27 @@ def describe_tokens(driver, tag: str) -> None:
     print(f"[tokens:{tag}] token: {d(t)} | refresh: {d(r)}")
 
 
+def _wait_for_refresh(driver, old_t: str | None, max_wait: float = 12.0) -> bool:
+    """منتظر می‌ماند تا اپلیکیشن توکن جدیدی در localStorage قرار دهد یا به صفحه لاگین منتقل شود."""
+    deadline = time.time() + max_wait
+    while time.time() < deadline:
+        url = driver.current_url or ""
+        if "sign-in" in url:
+            return False
+        cur_t = driver.execute_script("return localStorage.getItem('token')")
+        if cur_t and cur_t != old_t:
+            return True
+        time.sleep(0.5)
+    return bool(driver.execute_script("return localStorage.getItem('token')"))
+
+
 def save_progress(driver, tag: str = "sync") -> None:
     """توکن‌های تازه را فوراً در STATE_FILE ذخیره می‌کند تا در صورت قطع یا طولانی شدن اجرا از دست نروند."""
     try:
         t, r = driver.execute_script(
             "return [localStorage.getItem('token'), localStorage.getItem('refreshToken')]")
         if t and r and "sign-in" not in driver.current_url:
-            STATE_FILE.parent.mkdir(exist_ok=True)
+            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
             STATE_FILE.write_text(json.dumps(
                 {"secret_fp": _SECRET_FP, "local": {"token": t, "refreshToken": r}}))
             describe_tokens(driver, tag)
@@ -65,7 +79,7 @@ def finish_session(driver) -> None:
         t, r = driver.execute_script(
             "return [localStorage.getItem('token'), localStorage.getItem('refreshToken')]")
         if t and r and "sign-in" not in driver.current_url:
-            STATE_FILE.parent.mkdir(exist_ok=True)
+            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
             STATE_FILE.write_text(json.dumps(
                 {"secret_fp": _SECRET_FP, "local": {"token": t, "refreshToken": r}}))
             print("[session] state saved for next run")
@@ -111,9 +125,12 @@ def load_session(driver, blob: str) -> None:
         data.setdefault("local", {}).update(json.loads(extra))
 
     loc = data.get("local", {})
-    exp = _jwt_exp(loc.get("token") or "")
-    if exp and exp - time.time() < 240:
+    raw_token = loc.get("token")
+    exp = _jwt_exp(raw_token or "")
+    dropped_token = False
+    if loc.get("refreshToken") and exp is not None and (exp - time.time()) < 240:
         loc.pop("token", None)
+        dropped_token = True
         print("[session] token near expiry -> dropped so the app refreshes it")
 
     driver.get(BASE_URL)
@@ -134,17 +151,20 @@ def load_session(driver, blob: str) -> None:
                 added.append(c["name"])
             except Exception as e:
                 failed.append(c.get("name"))
-    for k, v in data.get("local", {}).items():
+    for k, v in loc.items():
         if v is None:
             continue
         driver.execute_script("localStorage.setItem(arguments[0], arguments[1]);", k, str(v))
 
     print(f"[session] cookies added={len(added)} failed={len(failed)} {failed}")
     print(f"[session] cookie names: {added}")
-    print(f"[session] localStorage keys: {list(data.get('local', {}).keys())}")
+    print(f"[session] localStorage keys: {list(loc.keys())}")
     describe_tokens(driver, "loaded")
     driver.refresh()
-    time.sleep(5)
+    if dropped_token:
+        _wait_for_refresh(driver, None, max_wait=12.0)
+    else:
+        time.sleep(5)
     print(f"[session] url after refresh: {driver.current_url}")
     describe_tokens(driver, "after_refresh")
     save_progress(driver, "loaded_refreshed")
