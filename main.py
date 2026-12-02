@@ -120,8 +120,7 @@ def open_games(d):
 
 
 def card_name(text):
-    lines = [x.strip() for x in text.split("
-") if x.strip()]
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
     return next((x for x in lines if x.upper() not in ("NEW", "HOT", "COMMUNITY")), "")
 
 
@@ -176,8 +175,7 @@ def page_text(d):
 def log_pc_status(d, tag):
     try:
         keys = ("pc ", "power holding", "level reset", "next pc level")
-        lines = [ln.strip() for ln in page_text(d).split("
-") if any(k in ln.lower() for k in keys)]
+        lines = [ln.strip() for ln in page_text(d).splitlines() if any(k in ln.lower() for k in keys)]
         log(f"[pc:{tag}] " + " | ".join(lines[:5]))
     except Exception as e:
         log(f"[pc:{tag}] unavailable: {e}")
@@ -218,8 +216,7 @@ def claim_reward(d):
         time.sleep(1)
     snap(d, "result_before_claim")
     txt = page_text(d)
-    score = [ln for ln in txt.split("
-") if "point" in ln.lower() or "score" in ln.lower()][:3]
+    score = [ln for ln in txt.splitlines() if "point" in ln.lower() or "score" in ln.lower()][:3]
     log(f"claim clicked={clicked} score_lines={score}")
     if not clicked:
         return False
@@ -230,8 +227,7 @@ def claim_reward(d):
             break
         time.sleep(2)
     snap(d, "result_claimed")
-    out = [ln for ln in page_text(d).split("
-") if "power" in ln.lower() or "hashrate" in ln.lower()][:4]
+    out = [ln for ln in page_text(d).splitlines() if "power" in ln.lower() or "hashrate" in ln.lower()][:4]
     log(f"after claim: {out}")
     collect_bonus(d, 8)
     return True
