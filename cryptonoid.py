@@ -163,7 +163,7 @@ def detect(img, ref=None, near=None, ignore=()):
 
 BX = [117 + 83.9 * c for c in range(8)]      # مرکز ستون آجرها (x)
 BY = [156, 233, 311]                          # مرکز ردیف آجرها (y)؛ ردیف ۲ پایین‌ترین است
-AIM_MAX = 45.0                                # حداکثر فاصله‌ی ضربه از مرکز پدل (px)؛ بیشتر از این خطر از دست رفتن توپ دارد
+AIM_MAX = 55.0                                # حداکثر فاصله‌ی ضربه از مرکز پدل (px)؛ بیشتر از این خطر از دست رفتن توپ دارد
 REBOUND_COEF = 5.0                            # از ردیابی واقعی: vx_out ≈ 5.0·offset (مستقل از سرعت افقی قبلی؛ همبستگی ۰٫۸۷)
 V_UP = 430.0                                  # سرعت عمودی توپ (px/s)
 
@@ -189,26 +189,26 @@ def bricks_present(a, green_only=False):
 
 def aim_offset(x_land, vx_in, bricks):
     """
-    چه‌قدر از مرکز پدل به توپ ضربه بزنیم تا بعد از برگشت به سمت آجری برود که سریع‌تر از بقیه برمی‌گردد:
-    پایین‌ترین ردیف (رفت‌وبرگشت کوتاه‌تر) و نزدیک‌ترین ستون. offset = x_توپ − x_پدل؛ مثبت = توپ به راست می‌رود.
+    چه‌قدر از مرکز پدل به توپ ضربه بزنیم تا بعد از برگشت به سمت آجری برود. offset = x_توپ − x_پدل؛ مثبت = توپ به راست می‌رود
+    (vx_out ≈ ۵·offset، مستقل از vx_in). فقط آجرهایی «قابل‌دسترس» حساب می‌شوند که با حداکثر انحراف مجاز برسیم؛
+    بین آن‌ها پایین‌ترین ردیف (رفت‌وبرگشت کوتاه‌تر) و نزدیک‌ترین ستون. وقتی کم آجر مانده، نزدیک‌ترین به ما.
     """
     if not bricks:
         return 0.0
-    best = None
+    max_need = AIM_MAX * REBOUND_COEF * 0.97
+    cands = []
     for (r, c) in bricks:
         dx = BX[c] - x_land
         t_up = (HIT_Y - BY[r]) / V_UP
-        need = dx / t_up
-        if abs(need) > 330:
-            continue                                # با این زاویه نمی‌رسیم
-        score = r * 1000 - abs(dx)
-        if best is None or score > best[0]:
-            best = (score, need)
-    if best is None:
-        r, c = min(bricks, key=lambda b: abs(BX[b[1]] - x_land))
-        need = max(-330.0, min(330.0, (BX[c] - x_land) / ((HIT_Y - BY[r]) / V_UP)))
+        cands.append((r, c, dx, dx / t_up))
+    reach = [t for t in cands if abs(t[3]) <= max_need]
+    if reach:
+        if len(bricks) <= 3:
+            r, c, dx, need = min(reach, key=lambda t: abs(t[3]))      # آخرین آجرها: ساده‌ترین
+        else:
+            r, c, dx, need = max(reach, key=lambda t: t[0] * 1000 - abs(t[2]))
     else:
-        need = best[1]
+        r, c, dx, need = min(cands, key=lambda t: abs(t[2]))          # دور از دسترس: به سمت نزدیک‌ترین برو
     off = need / REBOUND_COEF
     return float(max(-AIM_MAX, min(AIM_MAX, off)))
 
@@ -295,11 +295,11 @@ def play(d, seconds=75, log=print):
         d.execute_script(JS_HIDE_FIXED)
     except Exception:
         pass
-    time.sleep(3.5)                               # انیمیشن GO!
+    time.sleep(3.0)                               # انیمیشن GO!
     img0, geom0 = _frame(d)
     if img0 is None:
         return True
-    v_paddle = _calibrate(d, geom0, log)
+    # کالیبراسیون حذف شد: در همه‌ی اجراها ثابت شد که پدل بی‌درنگ دنبال ماوس می‌آید و ~۲٫۵ ثانیه از ۶۰ ثانیه‌ی بازی را می‌خورد
     hist = deque(maxlen=6)
     ref = None          # تشخیص حرکت مبتنی بر مرجع خاموش است (کند بود و لازم نشد)
     dumped = 0
