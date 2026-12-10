@@ -15,8 +15,9 @@ SHIP_SPEED = 375.0
 KEYS = {"left": (37, "ArrowLeft"), "right": (39, "ArrowRight")}
 BIN = 24                     # پهنای باکس ستون‌ها برای شمارش دشمن (px)
 DEADBAND = 14                # فاصله‌ی افقی که زیرش «زیر هدف هستیم»
-DODGE_X = 34                 # گلوله‌ای که نزدیک‌تر از این به x کشتی باشد خطرناک است
-DODGE_Y = 260                # و بالاتر از کشتی تا این فاصله
+DODGE_X = 44                 # گلوله‌ای که نزدیک‌تر از این به x کشتی باشد خطرناک است
+DODGE_Y = 340                # و بالاتر از کشتی تا این فاصله
+LOOKAHEAD = 94               # جابه‌جایی کشتی در ~۰٫۲۵ ثانیه (px)
 
 
 def ship_x(a):
@@ -104,24 +105,36 @@ class Keys:
             type=kind, windowsVirtualKeyCode=code, nativeVirtualKeyCode=code, key=k, code=k))
 
 
+def _lane_blocked(x, sy, bl):
+    """آیا در ستونِ x گلوله‌ای در راه است؟"""
+    return any(abs(b[0] - x) < DODGE_X and sy - DODGE_Y < b[1] < sy + 12 for b in bl)
+
+
 def decide(sx, sy, ecols, bl, dodging):
     """('left' | 'right' | None، پرچم dodging، dx تا هدف یا None هنگام جاخالی)."""
     W = len(ecols) * BIN
-    # ۱) جاخالی دادن
-    threats = [b for b in bl if abs(b[0] - sx) < DODGE_X and sy - DODGE_Y < b[1] < sy + 12]
-    if threats:
-        b = min(threats, key=lambda t: sy - t[1])
-        if b[0] >= sx:
-            go = "left" if sx > 70 else "right"
-        else:
-            go = "right" if sx < W - 70 else "left"
-        return go, True, None
+    # ۱) جاخالی دادن: به سمتی برو که بعد از ~۰٫۲۵ ثانیه ستونش خالی باشد (دورتر از گلوله‌ی نزدیک‌تر ترجیح دارد)
+    if _lane_blocked(sx, sy, bl):
+        near = min((b for b in bl if abs(b[0] - sx) < DODGE_X and sy - DODGE_Y < b[1] < sy + 12), key=lambda t: sy - t[1])
+        opts = []
+        for go, sign in (("left", -1), ("right", 1)):
+            nx = sx + sign * LOOKAHEAD
+            if nx < 50 or nx > W - 50:
+                continue
+            opts.append((go, nx, _lane_blocked(nx, sy, bl)))
+        free = [o for o in opts if not o[2]]
+        pick = free or opts
+        if pick:
+            away = "left" if near[0] >= sx else "right"
+            go = next((o[0] for o in pick if o[0] == away), pick[0][0])
+            return go, True, None
+        return ("left" if near[0] >= sx else "right"), True, None
     if dodging:                                    # هنوز از ستون گلوله دور نشده‌ایم: کمی دیگر ادامه بده
-        near = [b for b in bl if abs(b[0] - sx) < DODGE_X + 22 and sy - DODGE_Y < b[1] < sy + 12]
-        if near:
-            b = near[0]
+        close = [b for b in bl if abs(b[0] - sx) < DODGE_X + 26 and sy - DODGE_Y < b[1] < sy + 12]
+        if close:
+            b = close[0]
             return ("left" if b[0] >= sx else "right"), True, None
-    # ۲) رفتن زیر نزدیک‌ترین ستونِ پر از دشمن
+    # ۲) رفتن زیر نزدیک‌ترین ستونِ پر از دشمن (اگر مسیرِ نزدیکِ پیشِ رو خالی باشد)
     occ = [(i, int(c)) for i, c in enumerate(ecols) if c > 40]
     if not occ:
         return None, False, None
@@ -130,7 +143,11 @@ def decide(sx, sy, ecols, bl, dodging):
     dx = cx(i) - sx
     if abs(dx) <= DEADBAND:
         return None, False, 0.0
-    return ("right" if dx > 0 else "left"), False, dx
+    sign = 1 if dx > 0 else -1
+    step_to = sx + sign * min(abs(dx), LOOKAHEAD)
+    if _lane_blocked(step_to, sy, bl):             # راه گلوله دارد؛ فعلاً همان‌جا بمان
+        return None, False, 0.0
+    return ("right" if sign > 0 else "left"), False, dx
 
 
 def play(d, seconds=48, log=print):
@@ -145,8 +162,9 @@ def play(d, seconds=48, log=print):
     t0 = time.time()
     frames = changes = 0
     dodging = False
-    last_log = t0
+    last_log = 0.0
     dumped = set()
+    trace = []
     try:
         while time.time() - t0 < seconds:
             img = game2048._canvas_image(d)
@@ -173,13 +191,24 @@ def play(d, seconds=48, log=print):
                 keys.set(None)
             else:
                 keys.set(go)
+            near_b = min(bl, key=lambda b: abs(b[0] - s[0]) + 0.3 * abs(s[1] - b[1])) if bl else None
+            trace.append((now, s[0], keys.cur or "-", len(bl), "" if near_b is None else round(near_b[0] - s[0]), "" if near_b is None else round(s[1] - near_b[1]), int(ecols.sum()), int(dodging)))
             if now - last_log > 2.0:
                 last_log = now
-                log(f"[blaster] t={now:.0f}s fps={frames/max(now,1e-3):.1f} ship={s[0]:.0f} enemies_px={int(ecols.sum())} bullets={len(bl)} key={keys.cur} dodging={dodging}")
+                log(f"[blaster] t={now:.0f}s fps={frames/max(now,1e-3):.1f} ship={s[0]:.0f} enemies_px={int(ecols.sum())} threats={len(bl)} key={keys.cur} dodging={dodging}")
         log(f"[blaster] time up: frames={frames} key_changes={changes}")
         return game2048._canvas_image(d) is None
     finally:
         try:
             keys.set(None)
+        except Exception:
+            pass
+        try:
+            from pathlib import Path
+            Path("debug").mkdir(exist_ok=True)
+            with open("debug/blaster_trace.csv", "w") as f:
+                f.write("t,ship_x,key,threats,near_dx,near_dy,enemy_px,dodging\n")
+                for r in trace:
+                    f.write(",".join(f"{v:.2f}" if isinstance(v, float) else str(v) for v in r) + "\n")
         except Exception:
             pass
