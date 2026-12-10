@@ -25,6 +25,7 @@ import coinmatch
 import cryptonoid
 import game2048
 import games_simple
+import hamsterclimber
 import tokenblaster
 from session_utils import finish_session, load_session
 
@@ -52,7 +53,7 @@ BOTS = {
     "Token Blaster": tokenblaster.play,          # جدید: هنوز روی بازی واقعی آزموده نشده
     "Coin Fisher": games_simple.make_idle("Coin Fisher"),
     "Crypto Hamster": games_simple.make_idle("Crypto Hamster"),
-    "Hamster Climber": games_simple.make_idle("Hamster Climber"),
+    "Hamster Climber": hamsterclimber.play,       # جدید: کلیک وقتی حلقه سبز شد؛ هنوز آزموده نشده
     "Flappy Rocket": games_simple.make_idle("Flappy Rocket"),
     "Lambo Rider": games_simple.make_idle("Lambo Rider"),
 }
