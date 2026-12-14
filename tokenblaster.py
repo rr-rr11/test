@@ -12,7 +12,7 @@ import cryptonoid as cn      # فقط برای _blobs و اسکرول/پنهان
 import game2048
 
 SHIP_SPEED = 375.0
-KEYS = {"left": (37, "ArrowLeft"), "right": (39, "ArrowRight")}
+KEYS = {"left": (37, "ArrowLeft"), "right": (39, "ArrowRight"), "space": (32, " ")}
 BIN = 24                     # پهنای باکس ستون‌ها برای شمارش دشمن (px)
 DEADBAND = 14                # فاصله‌ی افقی که زیرش «زیر هدف هستیم»
 DODGE_X = 44                 # گلوله‌ای که نزدیک‌تر از این به x کشتی باشد خطرناک است
@@ -99,10 +99,21 @@ class Keys:
             self._send("keyDown", which)
         self.cur = which
 
-    def _send(self, kind, which):
+    def _send(self, kind, which, repeat=False):
         code, k = KEYS[which]
+        extra = {"code": "Space", "text": " "} if which == "space" and kind == "keyDown" else (
+            {"code": "Space"} if which == "space" else {"code": k})
         self.d.execute_cdp_cmd("Input.dispatchKeyEvent", dict(
-            type=kind, windowsVirtualKeyCode=code, nativeVirtualKeyCode=code, key=k, code=k))
+            type=kind, windowsVirtualKeyCode=code, nativeVirtualKeyCode=code, key=k,
+            autoRepeat=bool(repeat), **extra))
+
+    def fire(self, repeat=True):
+        """Space را پایین نگه می‌دارد و هر فریم رویداد تکراری می‌فرستد (مثل نگه‌داشتن کلید واقعی). تیراندازی با Space است
+        (probe: با Space انفجار دیده شد؛ بدون آن در ۳۸ ثانیه فقط ۲ دشمن کشته شد)."""
+        self._send("keyDown", "space", repeat=repeat)
+
+    def release_fire(self):
+        self._send("keyUp", "space")
 
 
 def _lane_blocked(x, sy, bl):
@@ -159,6 +170,7 @@ def play(d, seconds=48, log=print):
         pass
     time.sleep(3.5)                                # انیمیشن GO!
     keys = Keys(d)
+    keys.fire(repeat=False)                        # شروع تیراندازی
     t0 = time.time()
     frames = changes = 0
     dodging = False
@@ -172,6 +184,7 @@ def play(d, seconds=48, log=print):
                 log(f"[blaster] canvas gone after {time.time()-t0:.0f}s: frames={frames} key_changes={changes}")
                 return True
             frames += 1
+            keys.fire(repeat=True)                    # تکرار رویداد کلید Space
             a = np.asarray(img, dtype=np.int16)
             s = ship_x(a)
             now = time.time() - t0
@@ -201,6 +214,7 @@ def play(d, seconds=48, log=print):
     finally:
         try:
             keys.set(None)
+            keys.release_fire()
         except Exception:
             pass
         try:
