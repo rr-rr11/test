@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       games:
-        description: "اسم بازی‌ها با کاما (2048 Coins, Coin-Flip, Coin-match, Cryptonoid)"
-        default: "2048 Coins,Coin-Flip,Coin-match,Cryptonoid"
+        description: "اسم بازی‌ها با کاما"
+        default: "2048 Coins,Coin-Flip,Coin-match,Cryptonoid,Hamster Climber,Token Blaster"
       rounds:
         description: "چند بار هر بازی اجرا شود"
         default: "1"
   schedule:
-    - cron: '17 * * * *'         # هر ساعت (دقیقه‌ی ۱۷ تا با شلوغی اول ساعت برخورد نکند)
+    - cron: '17 * * * *'         # هر ساعت یک بار (دقیقه‌ی ۱۷ تا با شلوغی اول ساعت برخورد نکند)
 
 concurrency:
   group: rollercoin-session
@@ -47,10 +47,10 @@ jobs:
         env:
           RC_SESSION: ${{ secrets.RC_SESSION }}
           RC_LOCAL: ${{ secrets.RC_LOCAL }}
-          GAMES: ${{ github.event.inputs.games || '2048 Coins,Coin-Flip,Coin-match,Cryptonoid' }}
+          GAMES: ${{ github.event.inputs.games || '2048 Coins,Coin-Flip,Coin-match,Cryptonoid,Hamster Climber,Token Blaster' }}
           ROUNDS: ${{ github.event.inputs.rounds || '1' }}
           HEADLESS: "1"
-          JITTER: ${{ github.event_name == 'schedule' && '1' || '0' }}
+          JITTER: "0"
 
       - name: Save session state
         if: always()
