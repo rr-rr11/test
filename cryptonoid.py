@@ -210,6 +210,12 @@ def aim_offset(x_land, vx_in, bricks):
     else:
         r, c, dx, need = min(cands, key=lambda t: abs(t[2]))          # دور از دسترس: به سمت نزدیک‌ترین برو
     off = need / REBOUND_COEF
+    # نزدیک دیوار پدل به لبه‌ی حرکتش (~۸۴ تا ~۷۴۰) می‌رسد و توپ‌های دورتر از آن را نمی‌گیرد (دو باخت در ردیابی: x≈۷۹۰ و x≈۴۳):
+    # وقتی فرود نزدیک دیوار است، توپ را به سمت داخل برگردان.
+    if x_land > 690:
+        off = min(off, -25.0)
+    elif x_land < 140:
+        off = max(off, 25.0)
     return float(max(-AIM_MAX, min(AIM_MAX, off)))
 
 
