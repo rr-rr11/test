@@ -7,12 +7,16 @@ RollerCoin bot - آموزشی.
   ROUNDS       : تعداد دفعات بازی کردن هر بازی در یک اجرا (پیش‌فرض ۱)
   HEADLESS     : "1" (پیش‌فرض) یا "0"
 """
+import base64
+import io
 import logging
 import os
 import sys
 import time
 from pathlib import Path
 
+import numpy as np
+from PIL import Image
 from selenium import webdriver
 from selenium.webdriver import ActionChains
 from selenium.webdriver.chrome.options import Options
@@ -36,6 +40,7 @@ HEADLESS = os.environ.get("HEADLESS", "1") == "1"
 RUN_BUDGET = int(os.environ.get("RUN_BUDGET_MIN", "50")) * 60   # بیش از این در یک اجرا شروع بازی جدید نکن
 COOLDOWN_WIN = 620     # بعد از برد، کارت همان بازی حدود ۱۰ دقیقه غیرفعال می‌ماند (از لاگ‌ها)
 COOLDOWN_LOSS = 310    # بعد از باخت حدود ۵ دقیقه
+PC_STATUS = os.environ.get("PC_STATUS", "0") == "1"   # لاگ وضعیت سطح PC حدود ۲۵ ثانیه‌ی اجرا (و دقیقه‌ی Actions) می‌خورد؛ پیش‌فرض خاموش
 JITTER = os.environ.get("JITTER", "0") == "1"   # در اجرای زمان‌بندی‌شده: تأخیر تصادفی تا ۴ دقیقه
 
 DEBUG = Path("debug"); DEBUG.mkdir(exist_ok=True)
@@ -59,7 +64,7 @@ BOTS = {
 }
 
 # محل دکمه‌ی START داخل خود بازی (نسبت به canvas)؛ بیشتر بازی‌ها وسط‌اند ولی بعضی پایین
-START_POS = {"Coinclick": (0.5, 0.80), "Hamster Climber": (0.5, 0.88)}
+START_POS = {"Coinclick": (0.5, 0.80), "Hamster Climber": (0.5, 0.443)}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("rc-bot").info
@@ -83,15 +88,98 @@ def snap(d, name):
         pass
 
 
+POPUP_JS = """
+  const want = ['ALLOW SELECTION', "DON'T ALLOW", 'NOT NOW', 'NO THANKS', 'MAYBE LATER', '×'];
+  let n = 0;
+  document.querySelectorAll('button, a, div[role=button], span, div').forEach(b => {
+    if (b.children.length > 2) return;
+    const t = (b.innerText || '').trim().toUpperCase();
+    if (want.includes(t)) { try { b.click(); n++; } catch (e) {} }
+  });
+  return n;
+"""
+
+
+def dismiss_popup_vision(d):
+    """
+    پنجره‌ی «Turn on notifications» با DOM معمولی بسته نمی‌شد (احتمالاً در iframe یا ساختار ویژه است). راه تصویری: دکمه‌ی زرد
+    «ENABLE NOTIFICATIONS» را در عکس صفحه پیدا می‌کند و روی دکمه‌ی خاکستری-بنفشِ «NOT NOW» درست سمت چپش کلیک می‌کند.
+    فقط اگر رنگ دکمه‌ی NOT NOW همان‌جا دیده شود کلیک می‌زند (تا روی تبلیغ‌های زرد کلیک نشود).
+    """
+    try:
+        data = d.execute_cdp_cmd("Page.captureScreenshot", {"format": "jpeg", "quality": 60, "fromSurface": True})
+        a = np.asarray(Image.open(io.BytesIO(base64.b64decode(data["data"]))).convert("RGB"), dtype=np.int16)
+    except Exception:
+        return 0
+    R, G, B = a[..., 0], a[..., 1], a[..., 2]
+    mask = (R > 235) & (G > 195) & (B < 90)
+    H, W = mask.shape
+    gh, gw = H // 4, W // 4
+    cnt = mask[:gh * 4, :gw * 4].reshape(gh, 4, gw, 4).sum(axis=(1, 3))
+    cells = set(zip(*[v.tolist() for v in np.nonzero(cnt >= 6)]))
+    if not cells or len(cells) > 4000:
+        return 0
+    seen, best = set(), None
+    for k in cells:                                    # خوشه‌های هم‌بند؛ دکمه یک مستطیل زرد و پُر است (نه کل پیکسل‌های زرد صفحه)
+        if k in seen:
+            continue
+        st, comp = [k], []
+        seen.add(k)
+        while st:
+            c = st.pop(); comp.append(c)
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    n = (c[0] + dy, c[1] + dx)
+                    if n in cells and n not in seen:
+                        seen.add(n); st.append(n)
+        ys = [c[0] for c in comp]; xs = [c[1] for c in comp]
+        x0, x1, y0, y1 = min(xs) * 4, (max(xs) + 1) * 4, min(ys) * 4, (max(ys) + 1) * 4
+        w, h = x1 - x0, y1 - y0
+        fill = sum(int(cnt[c]) for c in comp) / float(w * h)
+        if 150 <= w <= 320 and 24 <= h <= 64 and fill > 0.55:
+            if best is None or w * h > best[0]:
+                best = (w * h, x0, y0, w, h)
+    if best is None:
+        return 0
+    _, x0, y0, w, h = best
+    cx, cy = x0 - 14 - int(w * 0.36), y0 + h // 2
+    if cx < 0 or cy >= H:
+        return 0
+    px = a[cy, cx]
+    if not (abs(px[0] - 137) < 40 and abs(px[1] - 132) < 40 and abs(px[2] - 177) < 40):
+        return 0                                       # سمت چپ دکمه‌ی NOT NOW نیست
+    for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+        d.execute_cdp_cmd("Input.dispatchMouseEvent", dict(
+            type=kind, x=cx, y=cy, button="none" if kind == "mouseMoved" else "left", clickCount=1))
+        time.sleep(0.04)
+    return 1
+
+
+def dismiss_fast(d):
+    """پاپ‌آپ‌های مزاحم (کوکی، اعلان‌ها: «NOT NOW» و ...) را می‌بندد؛ تعداد کلیک‌ها را برمی‌گرداند."""
+    n = 0
+    try:
+        n = d.execute_script(POPUP_JS) or 0
+    except Exception:
+        pass
+    if not n:
+        n = dismiss_popup_vision(d)
+    return n
+
+
 def dismiss_overlays(d):
-    d.execute_script("""
-      const want = ['ALLOW SELECTION', "DON'T ALLOW", '×'];
-      document.querySelectorAll('button, a, div[role=button]').forEach(b => {
-        const t = (b.innerText || '').trim().toUpperCase();
-        if (want.includes(t)) { try { b.click(); } catch (e) {} }
-      });
-    """)
+    dismiss_fast(d)
     time.sleep(1.5)
+
+
+def dismiss_burst(d, seconds=5.0, every=0.8):
+    """چند ثانیه پشت‌سرهم: پنجره‌ی اعلان معمولاً با کمی تأخیر بعد از START یا باز شدن بازی می‌آید و canvas را تیره می‌کند."""
+    end, closed = time.time() + seconds, 0
+    while time.time() < end:
+        closed += dismiss_fast(d)
+        time.sleep(every)
+    if closed:
+        log(f"dismissed {closed} popup button(s)")
 
 
 def open_games(d):
@@ -284,11 +372,11 @@ def play_one(d, name, n):
         log(f"could not start: {name}")
         cool[name] = time.time() + 60
         return False
-    time.sleep(6)
-    dismiss_overlays(d)
+    time.sleep(4)
+    dismiss_burst(d, 3.0)
     snap(d, f"{tag}_menu")
     click_rel(d, *START_POS.get(name, (0.5, 0.42)))   # دکمه‌ی START داخل خود بازی
-    time.sleep(3)
+    dismiss_burst(d, 3.0, 0.6)                        # پنجره‌ی اعلان بعد از START هم ممکن است بیاید
     snap(d, f"{tag}_started")
     finished = BOTS[name](d, 72, log)
     snap(d, f"{tag}_end")
@@ -310,7 +398,7 @@ def main():
     try:
         load_session(d, SESSION)
         ok = 0
-        if open_games(d):
+        if PC_STATUS and open_games(d):
             log_pc_status(d, "start")
         games = []
         for name in GAMES:
@@ -327,7 +415,7 @@ def main():
                     ok += 1 if play_one(d, name, n) else 0
                 except Exception:
                     logging.exception("game failed"); snap(d, f"fatal_{name.replace(' ', '_')}_{n}")
-        if open_games(d):
+        if PC_STATUS and open_games(d):
             log_pc_status(d, "end")
         log(f"done: {ok} reward(s) claimed")
         return 0
