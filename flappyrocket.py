@@ -19,16 +19,34 @@ MIN_CLICK_GAP = 0.20
 DEADBAND = 18
 
 
+def _gap_of(occ, H):
+    """بزرگ‌ترین بازه‌ی خالی ردیف‌ها (y0, y1) و اینکه دو سرش به آجر/دیوار وصل است یا نه."""
+    best, y = None, HUD_H
+    while y < H:
+        if not occ[y]:
+            y0 = y
+            while y < H and not occ[y]:
+                y += 1
+            if best is None or (y - y0) > (best[1] - best[0]):
+                best = (y0, y)
+        else:
+            y += 1
+    return best
+
+
 def analyze(a):
-    """(y موشک یا None، لیست ستون‌ها [(x0, x1, ته_قرمز یا None، سر_سبز یا None)])."""
+    """
+    (y موشک یا None، لیست ستون‌ها [(x0, x1, شکاف_بالا، شکاف_پایین)]).
+    رنگ ستون‌ها (قرمز/سبز) ممکن است جای بالا/پایین عوض شود (شمع صعودی/نزولی)، پس شکاف از روی «محل» اشغال‌شده‌ی هر ستون
+    حساب می‌شود: بزرگ‌ترین بازه‌ی خالیِ ردیف‌ها بین بالا و پایین.
+    """
     H, W = a.shape[:2]
     R, G, B = a[..., 0], a[..., 1], a[..., 2]
     red = (R > 200) & (G < 80) & (B < 80)
     green = (G > 190) & (R > 110) & (R < 215) & (B < 70)
-    red[:HUD_H, :] = False
-    green[:HUD_H, :] = False
-    # ستون‌ها: ستون‌های x که قرمز یا سبز کافی دارند، به‌صورت بازه‌های پیوسته
-    colsum = (red.sum(axis=0) + green.sum(axis=0))
+    pipe = red | green
+    pipe[:HUD_H, :] = False
+    colsum = pipe.sum(axis=0)
     on = colsum > 30
     pipes, x = [], 0
     while x < W:
@@ -38,12 +56,12 @@ def analyze(a):
                 x += 1
             x1 = x
             if x1 - x0 >= 40:
-                rr = np.nonzero(red[:, x0:x1].any(axis=1))[0]
-                gg = np.nonzero(green[:, x0:x1].any(axis=1))[0]
-                pipes.append((x0, x1, int(rr.max()) if len(rr) else None, int(gg.min()) if len(gg) else None))
+                occ = pipe[:, x0:x1].sum(axis=1) > 6
+                gap = _gap_of(occ, H)
+                if gap is not None:
+                    pipes.append((x0, x1, gap[0], gap[1]))
         else:
             x += 1
-    # موشک: بدنه‌ی خاکستری روشن (و بال نارنجی) در نوار چپ
     mn = np.minimum(np.minimum(R, G), B)
     mx = np.maximum(np.maximum(R, G), B)
     body = ((mn > 150) & ((mx - mn) < 40)) | ((R > 190) & (G > 90) & (G < 180) & (B < 100) & (R - B > 90))
@@ -56,20 +74,15 @@ def analyze(a):
 
 
 def target_y(pipes, H, rocket_front):
-    """وسط شکافِ نزدیک‌ترین ستونی که هنوز از موشک رد نشده. اگر فقط یک رنگ دیده شود، با فاصله‌ی ایمن از آن."""
+    """وسط شکافِ نزدیک‌ترین ستونی که هنوز از موشک رد نشده؛ همیشه داخل صفحه."""
     ahead = [p for p in pipes if p[1] > rocket_front - 40]
     if not ahead:
         return H * 0.45
-    x0, x1, rb, gt = min(ahead, key=lambda p: p[0])
-    top = (rb + STEM) if rb is not None else None
-    bot = (gt - STEM) if gt is not None else None
-    if top is not None and bot is not None:
-        return (top + bot) / 2.0
-    if top is not None:
-        return top + 130
-    if bot is not None:
-        return bot - 130
-    return H * 0.45
+    x0, x1, g0, g1 = min(ahead, key=lambda p: p[0])
+    top = g0 + (STEM if g0 > HUD_H + 4 else 0)         # ساقه‌ی بالای شکاف فقط اگر آجری آن‌جاست
+    bot = g1 - (STEM if g1 < H - 4 else 0)
+    t = (top + bot) / 2.0 if bot > top else (g0 + g1) / 2.0
+    return float(min(max(t, HUD_H + 70), H - 90))
 
 
 def click(d, g):
@@ -87,7 +100,6 @@ def play(d, seconds=75, log=print):
         d.execute_script(cn.JS_HIDE_FIXED)
     except Exception:
         pass
-    time.sleep(3.0)
     t0 = time.time()
     frames = clicks = 0
     last_click, last_log = -1.0, 0.0
