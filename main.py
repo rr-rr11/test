@@ -29,6 +29,8 @@ import coinmatch
 import cryptonoid
 import game2048
 import games_simple
+import coinclick
+import flappyrocket
 import hamsterclimber
 import tokenblaster
 from session_utils import finish_session, load_session
@@ -59,12 +61,14 @@ BOTS = {
     "Coin Fisher": games_simple.make_idle("Coin Fisher"),
     "Crypto Hamster": games_simple.make_idle("Crypto Hamster"),
     "Hamster Climber": hamsterclimber.play,       # جدید: کلیک وقتی حلقه سبز شد؛ هنوز آزموده نشده
-    "Flappy Rocket": games_simple.make_idle("Flappy Rocket"),
     "Lambo Rider": games_simple.make_idle("Lambo Rider"),
+    "Flappy Rocket": flappyrocket.play,           # جدید: آزموده نشده
+    "Coinclick": coinclick.play,                  # جدید: آزموده نشده
 }
 
 # محل دکمه‌ی START داخل خود بازی (نسبت به canvas)؛ بیشتر بازی‌ها وسط‌اند ولی بعضی پایین
-START_POS = {"Coinclick": (0.5, 0.80), "Hamster Climber": (0.5, 0.443)}
+START_POS = {"Coinclick": (0.5, 0.45), "Hamster Climber": (0.5, 0.443)}
+AUTO_START = {"Coinclick"}      # دکمه‌ی فیروزه‌ای START را با تشخیص تصویری پیدا می‌کند (canvas بلند)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("rc-bot").info
@@ -375,7 +379,11 @@ def play_one(d, name, n):
     time.sleep(4)
     dismiss_burst(d, 3.0)
     snap(d, f"{tag}_menu")
-    click_rel(d, *START_POS.get(name, (0.5, 0.42)))   # دکمه‌ی START داخل خود بازی
+    if name in AUTO_START:
+        if not hamsterclimber.auto_start(d, log):
+            click_rel(d, *START_POS.get(name, (0.5, 0.42)))
+    else:
+        click_rel(d, *START_POS.get(name, (0.5, 0.42)))   # دکمه‌ی START داخل خود بازی
     dismiss_burst(d, 3.0, 0.6)                        # پنجره‌ی اعلان بعد از START هم ممکن است بیاید
     snap(d, f"{tag}_started")
     finished = BOTS[name](d, 72, log)
