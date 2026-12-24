@@ -91,7 +91,6 @@ def play(d, seconds=70, log=print):
         d.execute_script(cn.JS_HIDE_FIXED)
     except Exception:
         pass
-    time.sleep(3.0)
     t0 = time.time()
     frames = clicks = bomb_skips = 0
     recent = []                                   # (x, y, t) کلیک‌های اخیر
