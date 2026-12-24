@@ -68,6 +68,7 @@ BOTS = {
 
 # محل دکمه‌ی START داخل خود بازی (نسبت به canvas)؛ بیشتر بازی‌ها وسط‌اند ولی بعضی پایین
 START_POS = {"Coinclick": (0.5, 0.45), "Hamster Climber": (0.5, 0.443)}
+FAST_START = {"Coinclick", "Flappy Rocket"}   # در همان ثانیه‌های اول بعد از START باید بازی کرد (سکه‌ها/موشک منتظر نمی‌مانند)
 AUTO_START = {"Coinclick"}      # دکمه‌ی فیروزه‌ای START را با تشخیص تصویری پیدا می‌کند (canvas بلند)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(message)s", datefmt="%H:%M:%S")
@@ -384,8 +385,11 @@ def play_one(d, name, n):
             click_rel(d, *START_POS.get(name, (0.5, 0.42)))
     else:
         click_rel(d, *START_POS.get(name, (0.5, 0.42)))   # دکمه‌ی START داخل خود بازی
-    dismiss_burst(d, 3.0, 0.6)                        # پنجره‌ی اعلان بعد از START هم ممکن است بیاید
-    snap(d, f"{tag}_started")
+    if name in FAST_START:
+        dismiss_fast(d)                               # بدون انتظار: ۶ ثانیه تأخیر قبلی باعث باخت در همان ثانیه‌های اول شد
+    else:
+        dismiss_burst(d, 3.0, 0.6)                    # پنجره‌ی اعلان بعد از START هم ممکن است بیاید
+        snap(d, f"{tag}_started")
     finished = BOTS[name](d, 72, log)
     snap(d, f"{tag}_end")
     log(f"{name}: finished={finished}")
