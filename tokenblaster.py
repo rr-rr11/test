@@ -15,26 +15,38 @@ SHIP_SPEED = 375.0
 KEYS = {"left": (37, "ArrowLeft"), "right": (39, "ArrowRight"), "space": (32, " ")}
 BIN = 24                     # پهنای باکس ستون‌ها برای شمارش دشمن (px)
 DEADBAND = 14                # فاصله‌ی افقی که زیرش «زیر هدف هستیم»
-DODGE_X = 44                 # گلوله‌ای که نزدیک‌تر از این به x کشتی باشد خطرناک است
-DODGE_Y = 340                # و بالاتر از کشتی تا این فاصله
+DODGE_X = 40                 # گلوله‌ای که نزدیک‌تر از این به x کشتی باشد خطرناک است
+TTI_MAX = 0.65               # فقط گلوله‌هایی که ظرف این مدت (ثانیه) به خط کشتی می‌رسند مهم‌اند
+BULLET_V = 260.0             # سرعت پیش‌فرض گلوله (px/s)؛ از فریم‌ها تخمین زده و به‌روز می‌شود
 LOOKAHEAD = 94               # جابه‌جایی کشتی در ~۰٫۲۵ ثانیه (px)
 
 
-def ship_x(a):
-    """x کشتی از روی بدنه‌ی خاکستری روشن و شعله‌ی سفید/آبی در ناحیه‌ی پایین. None اگر دیده نشد."""
+def ship_x(a, last=None):
+    """
+    (x, y) کشتی. بدنه‌ی خاکستریِ روشن + شعله‌ی سفید/آبی-روشن در نوار پایین. گلوله‌های بنفش/نارنجی و جعبه‌های جایزه قبلاً با کشتی
+    اشتباه می‌شدند (در ردیابی، «کشتی» ناگهان از x=338 به 79 می‌پرید و روی خودِ گلوله می‌نشست)؛ حالا فقط نزدیک موقعیت قبلی
+    (±۱۰۰ px) جست‌وجو می‌شود و رنگ بنفش/نارنجی کنار گذاشته می‌شود.
+    """
     H, W = a.shape[:2]
     R, G, B = a[..., 0], a[..., 1], a[..., 2]
     mn = np.minimum(np.minimum(R, G), B)
-    z0, z1 = int(H * 0.68), H - 8
-    m = (mn[z0:z1] > 120) | ((B[z0:z1] > 200) & (G[z0:z1] > 120))
+    mx = np.maximum(np.maximum(R, G), B)
+    z0, z1 = int(H * 0.80), H - 4
+    body = (mn > 105) & ((mx - mn) < 40)
+    flame = (B > 190) & (G > 150) & (R > 90)
+    m = (body | flame)[z0:z1]
+    if last is not None:
+        lo, hi = int(max(0, last - 100)), int(min(W, last + 100))
+        win = np.zeros_like(m); win[:, lo:hi] = True
+        m = m & win
     ys, xs = np.nonzero(m)
-    if len(xs) < 30:
+    if len(xs) < 60:
         return None
     hist = np.bincount(xs, minlength=W)
-    k = np.convolve(hist, np.ones(31), mode="same")
+    k = np.convolve(hist, np.ones(41), mode="same")
     x = int(k.argmax())
     sel = np.abs(xs - x) < 40
-    return float(xs[sel].mean()), float(ys[sel].mean() + z0)
+    return float(xs[sel].mean()), float(H * 0.89)
 
 
 def enemy_columns(a):
@@ -116,23 +128,23 @@ class Keys:
         self._send("keyUp", "space")
 
 
-def _lane_blocked(x, sy, bl):
-    """آیا در ستونِ x گلوله‌ای در راه است؟"""
-    return any(abs(b[0] - x) < DODGE_X and sy - DODGE_Y < b[1] < sy + 12 for b in bl)
+def _lane_blocked(x, thr):
+    """آیا در ستونِ x گلوله‌ای ظرف TTI_MAX به کشتی می‌رسد؟ thr = [(x, y, tti)]."""
+    return any(abs(b[0] - x) < DODGE_X and -0.15 < b[2] < TTI_MAX for b in thr)
 
 
-def decide(sx, sy, ecols, bl, dodging):
+def decide(sx, sy, ecols, thr, dodging):
     """('left' | 'right' | None، پرچم dodging، dx تا هدف یا None هنگام جاخالی)."""
     W = len(ecols) * BIN
-    # ۱) جاخالی دادن: به سمتی برو که بعد از ~۰٫۲۵ ثانیه ستونش خالی باشد (دورتر از گلوله‌ی نزدیک‌تر ترجیح دارد)
-    if _lane_blocked(sx, sy, bl):
-        near = min((b for b in bl if abs(b[0] - sx) < DODGE_X and sy - DODGE_Y < b[1] < sy + 12), key=lambda t: sy - t[1])
+    # ۱) جاخالی دادن فقط وقتی گلوله‌ای واقعاً نزدیک است (قبلاً ۶۹٪ فریم‌ها جاخالی بود و کشتی هیچ‌وقت زیر دشمن‌ها نمی‌ماند)
+    if _lane_blocked(sx, thr):
+        near = min((b for b in thr if abs(b[0] - sx) < DODGE_X and -0.15 < b[2] < TTI_MAX), key=lambda t: t[2])
         opts = []
         for go, sign in (("left", -1), ("right", 1)):
             nx = sx + sign * LOOKAHEAD
             if nx < 50 or nx > W - 50:
                 continue
-            opts.append((go, nx, _lane_blocked(nx, sy, bl)))
+            opts.append((go, nx, _lane_blocked(nx, thr)))
         free = [o for o in opts if not o[2]]
         pick = free or opts
         if pick:
@@ -141,7 +153,7 @@ def decide(sx, sy, ecols, bl, dodging):
             return go, True, None
         return ("left" if near[0] >= sx else "right"), True, None
     if dodging:                                    # هنوز از ستون گلوله دور نشده‌ایم: کمی دیگر ادامه بده
-        close = [b for b in bl if abs(b[0] - sx) < DODGE_X + 26 and sy - DODGE_Y < b[1] < sy + 12]
+        close = [b for b in thr if abs(b[0] - sx) < DODGE_X + 22 and -0.15 < b[2] < TTI_MAX + 0.2]
         if close:
             b = close[0]
             return ("left" if b[0] >= sx else "right"), True, None
@@ -156,9 +168,24 @@ def decide(sx, sy, ecols, bl, dodging):
         return None, False, 0.0
     sign = 1 if dx > 0 else -1
     step_to = sx + sign * min(abs(dx), LOOKAHEAD)
-    if _lane_blocked(step_to, sy, bl):             # راه گلوله دارد؛ فعلاً همان‌جا بمان
+    if _lane_blocked(step_to, thr):                # راه گلوله دارد؛ فعلاً همان‌جا بمان
         return None, False, 0.0
     return ("right" if sign > 0 else "left"), False, dx
+
+
+def with_tti(bl, prev, sy, dt, v_est):
+    """به هر تهدید (x, y) زمان رسیدن به خط کشتی را اضافه می‌کند و سرعت تخمینی را به‌روز می‌کند. خروجی: (لیست، سرعت جدید)."""
+    vs = []
+    if prev and dt > 0:
+        for b in bl:
+            cands = [p for p in prev if abs(p[0] - b[0]) < 14 and 0 < b[1] - p[1] < 90]
+            if cands:
+                p = min(cands, key=lambda q: abs(q[0] - b[0]) + abs(b[1] - q[1] - v_est * dt))
+                vs.append((b[1] - p[1]) / dt)
+    if len(vs) >= 2:
+        v_est = 0.7 * v_est + 0.3 * float(np.median(vs))
+    v_est = float(min(900.0, max(120.0, v_est)))
+    return [(x, y, (sy - y) / v_est) for x, y in bl], v_est
 
 
 def play(d, seconds=48, log=print):
@@ -174,6 +201,8 @@ def play(d, seconds=48, log=print):
     t0 = time.time()
     frames = changes = 0
     dodging = False
+    last_ship = None
+    prev_threats, prev_t, v_est = [], 0.0, BULLET_V
     last_log = 0.0
     dumped = set()
     trace = []
@@ -186,15 +215,21 @@ def play(d, seconds=48, log=print):
             frames += 1
             keys.fire(repeat=True)                    # تکرار رویداد کلید Space
             a = np.asarray(img, dtype=np.int16)
-            s = ship_x(a)
             now = time.time() - t0
+            s = ship_x(a, last_ship)
+            if s is None and last_ship is not None:
+                s = ship_x(a, None)
+            if s is not None:
+                last_ship = s[0]
             for t in (12, 25, 38):
                 if now >= t and t not in dumped:
                     dumped.add(t); game2048._dump(img, f"blaster_t{t}")
             if s is None:
                 continue
             ecols, _ = enemy_columns(a)
-            bl = threats_and_bullets(a)
+            bl_raw = threats_and_bullets(a)
+            bl, v_est = with_tti(bl_raw, prev_threats, s[1], now - prev_t, v_est)
+            prev_threats, prev_t = [(b[0], b[1]) for b in bl_raw], now
             go, dodging, dx = decide(s[0], s[1], ecols, bl, dodging)
             if go != keys.cur:
                 changes += 1
@@ -204,11 +239,11 @@ def play(d, seconds=48, log=print):
                 keys.set(None)
             else:
                 keys.set(go)
-            near_b = min(bl, key=lambda b: abs(b[0] - s[0]) + 0.3 * abs(s[1] - b[1])) if bl else None
+            near_b = min(bl, key=lambda b: abs(b[0] - s[0]) + 0.3 * abs(s[1] - b[1])) if bl else None   # (x, y, tti)
             trace.append((now, s[0], keys.cur or "-", len(bl), "" if near_b is None else round(near_b[0] - s[0]), "" if near_b is None else round(s[1] - near_b[1]), int(ecols.sum()), int(dodging)))
             if now - last_log > 2.0:
                 last_log = now
-                log(f"[blaster] t={now:.0f}s fps={frames/max(now,1e-3):.1f} ship={s[0]:.0f} enemies_px={int(ecols.sum())} threats={len(bl)} key={keys.cur} dodging={dodging}")
+                log(f"[blaster] t={now:.0f}s fps={frames/max(now,1e-3):.1f} ship={s[0]:.0f} enemies_px={int(ecols.sum())} threats={len(bl)} urgent={sum(1 for b in bl if -0.15 < b[2] < TTI_MAX and abs(b[0]-s[0]) < DODGE_X)} v_bullet={v_est:.0f} key={keys.cur} dodging={dodging}")
         log(f"[blaster] time up: frames={frames} key_changes={changes}")
         return game2048._canvas_image(d) is None
     finally:
